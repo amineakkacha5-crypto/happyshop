@@ -1,0 +1,65 @@
+.happyshop-theme-light {
+    -fx-base: #edf1f6;
+    -fx-background: #f1f4f8;
+    -fx-control-inner-background: #ffffff;
+    -fx-accent: #315f9b;
+}
+.happyshop-theme-light .text-input,
+.happyshop-theme-light .text-area,
+.happyshop-theme-light .list-view,
+.happyshop-theme-light .combo-box {
+    -fx-control-inner-background: #ffffff;
+    -fx-text-fill: #202633;
+}
+.happyshop-theme-light .list-cell:filled:selected {
+    -fx-background-color: #c9dcf5;
+    -fx-text-fill: #17283e;
+}
+
+.happyshop-theme-dark {
+    -fx-base: #242a35;
+    -fx-background: #171a21;
+    -fx-control-inner-background: #202630;
+    -fx-accent: #6ca6ff;
+}
+.happyshop-theme-dark .label,
+.happyshop-theme-dark .text,
+.happyshop-theme-dark .list-cell,
+.happyshop-theme-dark .text-input,
+.happyshop-theme-dark .text-area,
+.happyshop-theme-dark .combo-box,
+.happyshop-theme-dark .combo-box .list-cell {
+    -fx-text-fill: #f2f4f7;
+}
+.happyshop-theme-dark .text-input,
+.happyshop-theme-dark .text-area,
+.happyshop-theme-dark .list-view,
+.happyshop-theme-dark .combo-box {
+    -fx-control-inner-background: #202630;
+}
+.happyshop-theme-dark .list-cell:filled:selected {
+    -fx-background-color: #345786;
+    -fx-text-fill: white;
+}
+
+.happyshop-theme-colourful {
+    -fx-base: #f8d8e8;
+    -fx-background: #fff0f7;
+    -fx-control-inner-background: #ffffff;
+    -fx-accent: #b92e79;
+}
+.happyshop-theme-colourful .text-input,
+.happyshop-theme-colourful .text-area,
+.happyshop-theme-colourful .list-view,
+.happyshop-theme-colourful .combo-box {
+    -fx-control-inner-background: #ffffff;
+    -fx-text-fill: #3e2335;
+}
+.happyshop-theme-colourful .list-cell:filled:selected {
+    -fx-background-color: #f0b9d6;
+    -fx-text-fill: #3e2335;
+}
+
+.button {
+    -fx-cursor: hand;
+}

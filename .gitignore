@@ -1,0 +1,22 @@
+# Build output
+target/
+build/
+dist/
+
+# IDE settings
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# Local Derby data, logs, locks, and order history
+happyShopDB/
+*.log
+*.lck
+orders/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
