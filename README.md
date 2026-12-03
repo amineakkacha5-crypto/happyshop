@@ -8,6 +8,8 @@ Open the project in IntelliJ and run `ci553.happyshop.Launcher` (or run `mvn jav
 
 The manager can create customer, picker, warehouse, and additional manager accounts. Customer registration creates a customer account and signs the customer in. Guest sessions are temporary and are not saved as user accounts. Passwords are stored as salted PBKDF2 hashes. Customers, pickers, and warehouse staff can sign out to return to the welcome screen.
 
+Signing in as a manager opens a full demo workspace: the manager dashboard, a guest customer window, the live orders dashboard, and the warehouse client. Signing out or closing the manager window closes the companion workspace windows.
+
 ## Features
 
 - Search from one field by product ID or description, with clear availability, prices, and item details.

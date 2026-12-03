@@ -27,6 +27,7 @@ public class OrderDashboard {
     // Map of order IDs to their current states, received from OrderHub
     private final TreeMap<Integer, OrderState> orderMap = new TreeMap<>();
     private final TextArea taOrderMap; //area to show orderMap on the GUI
+    private final Stage window = new Stage();
 
      //Constructor initializes the UI, a title Label, and a TextArea for displaying the orderMap.
     public OrderDashboard() {
@@ -43,7 +44,6 @@ public class OrderDashboard {
 
         Scene scene = new Scene(vbox, WIDTH, HEIGHT);
         ThemeManager.register(scene);
-        Stage window = new Stage();
         window.setScene(scene);
         window.setTitle("🛒Order Dashboard");
 
@@ -59,6 +59,10 @@ public class OrderDashboard {
     public void registerWithOrderHub(){
         OrderHub orderHub = OrderHub.getOrderHub();
         orderHub.registerOrderDashboard(this);
+    }
+
+    public Stage getWindow() {
+        return window;
     }
 
     /**

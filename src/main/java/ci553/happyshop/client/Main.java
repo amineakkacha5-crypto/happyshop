@@ -36,6 +36,8 @@ import javafx.stage.Stage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.List;
 import java.sql.SQLException;
 
 /** Application entry point with role-based sign-in and client routing. */
@@ -46,6 +48,7 @@ public class Main extends Application {
     private final PaymentRepository paymentRecords = new PaymentRepository();
     private final ReservationService reservationService = new ReservationService();
     private Stage primaryStage;
+    private List<Stage> managerWorkspaceStages;
 
     public static void main(String[] args) {
         launch(args);
@@ -99,6 +102,10 @@ public class Main extends Application {
     }
 
     private void startCustomer(Stage stage, AccountUser user) {
+        startCustomer(stage, user, this::showLogin);
+    }
+
+    private void startCustomer(Stage stage, AccountUser user, Runnable logoutAction) {
         CustomerView view = new CustomerView();
         view.setCustomerDisplayName(user.username().startsWith("guest-") ? "Guest" : user.username());
         CustomerController controller = new CustomerController();
@@ -106,7 +113,7 @@ public class Main extends Application {
                 paymentService, paymentRecords);
         controller.cusModel = model;
         view.cusController = controller;
-        view.setLogoutAction(this::showLogin);
+        view.setLogoutAction(logoutAction);
         model.addPropertyChangeListener(event -> {
             if ("viewState".equals(event.getPropertyName())) {
                 view.update((CustomerModel.ViewState) event.getNewValue());
@@ -114,7 +121,9 @@ public class Main extends Application {
         });
         view.start(stage);
         model.refreshView();
-        new OrderDashboard().registerWithOrderHub();
+        OrderDashboard dashboard = new OrderDashboard();
+        dashboard.registerWithOrderHub();
+        trackManagerWorkspaceStage(dashboard.getWindow());
     }
 
     private void startPicker(Stage stage) {
@@ -161,18 +170,48 @@ public class Main extends Application {
     }
 
     private void startManager(Stage stage, AccountUser manager) {
+        managerWorkspaceStages = new ArrayList<>();
         ManagerView view = new ManagerView(manager, users, database, paymentRecords,
                 reservationService,
                 () -> {
                     Stage clientStage = new Stage();
+                    trackManagerWorkspaceStage(clientStage);
                     startWarehouse(clientStage, clientStage::close);
                 },
                 () -> {
                     Stage clientStage = new Stage();
+                    trackManagerWorkspaceStage(clientStage);
                     startPicker(clientStage, clientStage::close);
                 },
-                () -> showLogin());
+                () -> {
+                    closeManagerWorkspace();
+                    showLogin();
+                });
+        stage.setOnCloseRequest(event -> closeManagerWorkspace());
         view.start(stage);
+
+        // A manager session opens the four main demo clients together so they can
+        // be used side by side during a shop-floor walkthrough.
+        AccountUser guest = new AccountUser("guest-manager-session", UserRole.CUSTOMER);
+        Stage customerStage = new Stage();
+        trackManagerWorkspaceStage(customerStage);
+        startCustomer(customerStage, guest, customerStage::close);
+
+        Stage warehouseStage = new Stage();
+        trackManagerWorkspaceStage(warehouseStage);
+        startWarehouse(warehouseStage, warehouseStage::close);
+    }
+
+    private void trackManagerWorkspaceStage(Stage stage) {
+        if (managerWorkspaceStages != null && stage != primaryStage) {
+            managerWorkspaceStages.add(stage);
+        }
+    }
+
+    private void closeManagerWorkspace() {
+        if (managerWorkspaceStages == null) return;
+        for (Stage stage : List.copyOf(managerWorkspaceStages)) stage.close();
+        managerWorkspaceStages = null;
     }
 
     @Override
