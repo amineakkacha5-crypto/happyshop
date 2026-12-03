@@ -3,6 +3,8 @@ package ci553.happyshop.client.manager;
 import ci553.happyshop.account.AccountUser;
 import ci553.happyshop.account.UserRepository;
 import ci553.happyshop.account.UserRole;
+import ci553.happyshop.collection.CollectionOrderInfo;
+import ci553.happyshop.collection.CollectionOrderRepository;
 import ci553.happyshop.orderManagement.OrderHub;
 import ci553.happyshop.payment.PaymentRepository;
 import ci553.happyshop.reservation.ReservationService;
@@ -29,6 +31,7 @@ public class ManagerView {
     private final DatabaseRW database;
     private final PaymentRepository payments;
     private final ReservationService reservations;
+    private final CollectionOrderRepository collections = new CollectionOrderRepository();
     private final Runnable openWarehouse;
     private final Runnable openPicker;
     private final Runnable logout;
@@ -37,6 +40,7 @@ public class ManagerView {
     private final Label summary = new Label();
     private final TextArea accountList = new TextArea();
     private final TextArea reservationList = new TextArea();
+    private final TextArea collectionList = new TextArea();
 
     public ManagerView(AccountUser manager, UserRepository users, DatabaseRW database,
                        PaymentRepository payments, ReservationService reservations,
@@ -81,8 +85,24 @@ public class ManagerView {
 
         accountList.setEditable(false);
         reservationList.setEditable(false);
+        collectionList.setEditable(false);
         accountList.setPrefRowCount(6);
         reservationList.setPrefRowCount(6);
+        collectionList.setPrefRowCount(7);
+        TextField reference = new TextField();
+        reference.setPromptText("Customer pickup reference");
+        reference.setAccessibleHelp("Enter the collection reference from the customer's receipt.");
+        Button completeCollection = new Button("Confirm handover");
+        completeCollection.setOnAction(event -> {
+            boolean collected = OrderHub.getOrderHub().markCollectedByReference(reference.getText());
+            if (collected) {
+                reference.clear();
+                refresh();
+                status.setText("Collection confirmed and order handed over.");
+            } else {
+                status.setText("Reference not ready, expired, or not found. Check it and try again.");
+            }
+        });
         Button refresh = new Button("Refresh dashboard");
         refresh.setOnAction(event -> refresh());
         Button warehouse = new Button("Warehouse client");
@@ -99,11 +119,14 @@ public class ManagerView {
                 new HBox(6, username, password, role, addUser),
                 new Label("Active accounts"), accountList,
                 new Label("Active stock reservations"), reservationList,
+                new Label("Orders ready or waiting for collection (reference / pickup-by date)"), collectionList,
+                new HBox(6, reference, completeCollection),
                 new HBox(6, refresh, warehouse, picker, settings, signOut), status);
+        HBox.setHgrow(reference, javafx.scene.layout.Priority.ALWAYS);
         root.setStyle(UIStyle.rootStyleGray + "-fx-padding: 16px;");
         root.setAlignment(Pos.TOP_CENTER);
         stage.setTitle("HappyShop Manager");
-        stage.setScene(new Scene(root, 760, 680));
+        stage.setScene(new Scene(root, 940, 900));
         ThemeManager.register(stage.getScene());
         stage.show();
         refresh();
@@ -127,6 +150,14 @@ public class ManagerView {
                     .append(item.productId()).append(" × ").append(item.quantity())
                     .append("  until ").append(item.expiresAt()).append('\n'));
             reservationList.setText(held.toString().isEmpty() ? "No active reservations." : held.toString());
+            StringBuilder pickups = new StringBuilder();
+            for (CollectionOrderInfo item : collections.listOpen()) {
+                pickups.append("Order ").append(item.orderId()).append("  |  ")
+                        .append(item.storeName()).append("  |  ").append(item.status()).append("\n")
+                        .append("Reference: ").append(item.collectionReference())
+                        .append("  |  Collect by: ").append(item.collectBy().toLocalDate()).append("\n\n");
+            }
+            collectionList.setText(pickups.length() == 0 ? "No open pickup orders." : pickups.toString());
             status.setText("");
         } catch (RuntimeException e) {
             status.setText("Dashboard refresh failed: " + e.getMessage());

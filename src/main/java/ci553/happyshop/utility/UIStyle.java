@@ -35,13 +35,13 @@ public final class UIStyle {
     }
 
     //size of all UI windows
-    public static final int customerWinWidth = 610;
-    public static final int customerWinHeight = 300;
+    public static final int customerWinWidth = 980;
+    public static final int customerWinHeight = 650;
     public static final int removeProNotifierWinWidth = customerWinWidth / 2 + 160;
     public static final int removeProNotifierWinHeight = 230;
 
-    public static final int pickerWinWidth = 310;
-    public static final int pickerWinHeight = 300;
+    public static final int pickerWinWidth = 650;
+    public static final int pickerWinHeight = 520;
 
     public static final int orderDashBoardWinWidth = 210;
     public static final int orderDashBoardWinHeight = 300;

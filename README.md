@@ -10,10 +10,13 @@ The manager can create customer, picker, warehouse, and additional manager accou
 
 ## Features
 
-- Search by product ID or description keyword, with matching results shown in the customer client.
-- Organized trolley rows with per-item quantity controls and removal.
+- Search from one field by product ID or description, with clear availability, prices, and item details.
+- Choose a pickup branch before shopping. Product availability and trolley quantities reflect that branch.
+- Organized trolley rows with per-item quantity controls, removal, a running subtotal, and stock limits.
 - Stock-safe checkout that reports shortages while preserving the trolley.
-- Ten-minute stock reservations that can be cancelled and are released automatically when they expire.
+- Click & Collect checkout with a unique collection reference, a seven-day pickup window, and a ten-minute stock hold while payment is completed.
+- Picker workflow for claiming orders, preparing them, and marking them ready; manager or picker can verify the reference at handover.
+- Overdue ready orders expire automatically and return their stock to the pickup branch.
 - Simulated approve/decline payment options. No real payment gateway or card data is used.
 - Manager dashboard for accounts, low stock, orders, demo sales, and active reservations.
 - Property change notifications for customer, login, picker, and order state updates.
@@ -26,6 +29,8 @@ Open **Sound & appearance** on the welcome screen or **Settings** in a client wi
 By default, the database and app data folders are kept under the project directory, regardless of the process working directory. Set the Java system property `happyshop.data.dir` to choose another data root, or `happyshop.db.path` to choose a Derby database path.
 
 Existing product data is preserved. Do not run `SetDatabase` if you want to keep an existing database; that setup utility is intended only for manually recreating sample data.
+
+On first Click & Collect startup, three demo branches (Central, North, and South) are added. Existing aggregate product stock is distributed across those branches without changing the total. The branch names and initial split are sample data and can be edited in `DatabaseSchema` for a real deployment.
 
 ## Build
 

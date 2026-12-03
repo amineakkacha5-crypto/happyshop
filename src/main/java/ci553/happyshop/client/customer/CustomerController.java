@@ -7,6 +7,10 @@ public class CustomerController {
         cusModel.search(id, keyword);
     }
 
+    public void selectStore(ci553.happyshop.catalogue.PickupStore store) {
+        cusModel.selectStore(store);
+    }
+
     public void selectProduct(ci553.happyshop.catalogue.Product product) {
         cusModel.selectSearchResult(product);
     }

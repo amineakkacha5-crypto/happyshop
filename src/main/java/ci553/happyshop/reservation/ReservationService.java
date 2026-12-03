@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit;
 
 /** Reserves available stock in Derby and releases unclaimed holds after expiry. */
 public class ReservationService implements AutoCloseable {
+    private record StockHold(String productId, int quantity, String storeId) {}
     private final String dbUrl = DatabaseRWCreator.dbURL;
     private final ScheduledExecutorService expiryWorker = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "happyshop-reservation-expiry");
@@ -38,6 +39,11 @@ public class ReservationService implements AutoCloseable {
     }
 
     public ReservationResult reserve(String username, List<Product> products, Duration lifetime) {
+        return reserve(username, null, products, lifetime);
+    }
+
+    /** Reserves from the chosen branch and keeps ProductTable as the total-stock aggregate. */
+    public ReservationResult reserve(String username, String storeId, List<Product> products, Duration lifetime) {
         if (username == null || username.isBlank() || products == null || products.isEmpty()) {
             return new ReservationResult(false, null, null, List.of(), "Your trolley is empty.");
         }
@@ -55,9 +61,13 @@ public class ReservationService implements AutoCloseable {
                         "UPDATE ProductTable SET inStock = inStock - ? WHERE productID = ? AND inStock >= ?");
                      PreparedStatement currentStock = connection.prepareStatement(
                              "SELECT inStock FROM ProductTable WHERE productID = ?");
+                     PreparedStatement decrementAtStore = connection.prepareStatement(
+                             "UPDATE StoreStock SET inStock=inStock-? WHERE storeId=? AND productId=? AND inStock>=?");
+                     PreparedStatement currentStoreStock = connection.prepareStatement(
+                             "SELECT inStock FROM StoreStock WHERE storeId=? AND productId=?");
                      PreparedStatement insert = connection.prepareStatement(
-                             "INSERT INTO ReservationItem(reservationId, username, productId, quantity, expiresAt, reservationStatus) " +
-                                     "VALUES (?, ?, ?, ?, ?, 'ACTIVE')")) {
+                             "INSERT INTO ReservationItem(reservationId, username, productId, quantity, expiresAt, " +
+                                     "reservationStatus, storeId) VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?)")) {
                     for (Product product : products) {
                         int quantity = product.getOrderedQuantity();
                         if (quantity < 1) {
@@ -65,14 +75,39 @@ public class ReservationService implements AutoCloseable {
                             unavailable.add(product);
                             continue;
                         }
-                        decrement.setInt(1, quantity);
-                        decrement.setString(2, product.getProductId());
-                        decrement.setInt(3, quantity);
-                        if (decrement.executeUpdate() != 1) {
-                            currentStock.setString(1, product.getProductId());
-                            try (ResultSet result = currentStock.executeQuery()) {
-                                product.setStockQuantity(result.next() ? result.getInt(1) : 0);
+                        boolean available;
+                        if (storeId == null) {
+                            decrement.setInt(1, quantity);
+                            decrement.setString(2, product.getProductId());
+                            decrement.setInt(3, quantity);
+                            available = decrement.executeUpdate() == 1;
+                            if (!available) {
+                                currentStock.setString(1, product.getProductId());
+                                try (ResultSet result = currentStock.executeQuery()) {
+                                    product.setStockQuantity(result.next() ? result.getInt(1) : 0);
+                                }
                             }
+                        } else {
+                            decrementAtStore.setInt(1, quantity);
+                            decrementAtStore.setString(2, storeId);
+                            decrementAtStore.setString(3, product.getProductId());
+                            decrementAtStore.setInt(4, quantity);
+                            available = decrementAtStore.executeUpdate() == 1;
+                            if (available) {
+                                decrement.setInt(1, quantity);
+                                decrement.setString(2, product.getProductId());
+                                decrement.setInt(3, quantity);
+                                available = decrement.executeUpdate() == 1;
+                            }
+                            if (!available) {
+                                currentStoreStock.setString(1, storeId);
+                                currentStoreStock.setString(2, product.getProductId());
+                                try (ResultSet result = currentStoreStock.executeQuery()) {
+                                    product.setStockQuantity(result.next() ? result.getInt(1) : 0);
+                                }
+                            }
+                        }
+                        if (!available) {
                             unavailable.add(product);
                             continue;
                         }
@@ -81,6 +116,7 @@ public class ReservationService implements AutoCloseable {
                         insert.setString(3, product.getProductId());
                         insert.setInt(4, quantity);
                         insert.setTimestamp(5, Timestamp.valueOf(expiresAt));
+                        insert.setString(6, storeId);
                         insert.executeUpdate();
                     }
                     if (!unavailable.isEmpty()) {
@@ -144,27 +180,33 @@ public class ReservationService implements AutoCloseable {
         if (reservationId == null) return false;
         try (Connection connection = DriverManager.getConnection(dbUrl)) {
             connection.setAutoCommit(false);
-            try (PreparedStatement rows = connection.prepareStatement(
-                    "SELECT productId, quantity FROM ReservationItem WHERE reservationId=? " +
-                            "AND username=? AND reservationStatus='ACTIVE' FOR UPDATE");
-                 PreparedStatement restore = connection.prepareStatement(
-                         "UPDATE ProductTable SET inStock=inStock+? WHERE productID=?");
-                 PreparedStatement mark = connection.prepareStatement(
-                         "UPDATE ReservationItem SET reservationStatus='CANCELLED' " +
-                                 "WHERE reservationId=? AND username=? AND reservationStatus='ACTIVE'")) {
+            try {
+                ArrayList<StockHold> holds = new ArrayList<>();
+                try (PreparedStatement rows = connection.prepareStatement(
+                        "SELECT productId, quantity, storeId FROM ReservationItem WHERE reservationId=? " +
+                                "AND username=? AND reservationStatus='ACTIVE' FOR UPDATE")) {
                 rows.setString(1, reservationId);
                 rows.setString(2, username);
                 try (ResultSet result = rows.executeQuery()) {
                     while (result.next()) {
-                        restore.setInt(1, result.getInt("quantity"));
-                        restore.setString(2, result.getString("productId"));
-                        restore.addBatch();
+                        holds.add(new StockHold(result.getString("productId"), result.getInt("quantity"),
+                                result.getString("storeId")));
                     }
                 }
-                int[] restored = restore.executeBatch();
-                mark.setString(1, reservationId);
-                mark.setString(2, username);
-                int marked = mark.executeUpdate();
+                }
+                if (holds.isEmpty()) {
+                    connection.rollback();
+                    return false;
+                }
+                restoreHolds(connection, holds);
+                int marked;
+                try (PreparedStatement mark = connection.prepareStatement(
+                        "UPDATE ReservationItem SET reservationStatus='CANCELLED' " +
+                                "WHERE reservationId=? AND username=? AND reservationStatus='ACTIVE'")) {
+                    mark.setString(1, reservationId);
+                    mark.setString(2, username);
+                    marked = mark.executeUpdate();
+                }
                 if (marked == 0) {
                     connection.rollback();
                     return false;
@@ -183,24 +225,30 @@ public class ReservationService implements AutoCloseable {
 
     public int releaseExpired() {
         int released = 0;
-        String findSql = "SELECT reservationId, productId, quantity FROM ReservationItem " +
+        String findSql = "SELECT reservationId, productId, quantity, storeId FROM ReservationItem " +
                 "WHERE reservationStatus='ACTIVE' AND expiresAt <= CURRENT_TIMESTAMP FOR UPDATE";
         try (Connection connection = DriverManager.getConnection(dbUrl)) {
             connection.setAutoCommit(false);
-            try (PreparedStatement find = connection.prepareStatement(findSql);
-                 ResultSet rows = find.executeQuery();
-                 PreparedStatement restore = connection.prepareStatement(
-                         "UPDATE ProductTable SET inStock=inStock+? WHERE productID=?");
-                 PreparedStatement mark = connection.prepareStatement(
-                         "UPDATE ReservationItem SET reservationStatus='EXPIRED' " +
-                                 "WHERE reservationId=? AND productId=? AND reservationStatus='ACTIVE'")) {
-                while (rows.next()) {
-                    restore.setInt(1, rows.getInt("quantity"));
-                    restore.setString(2, rows.getString("productId"));
-                    restore.executeUpdate();
-                    mark.setString(1, rows.getString("reservationId"));
-                    mark.setString(2, rows.getString("productId"));
-                    released += mark.executeUpdate();
+            try {
+                ArrayList<String[]> expired = new ArrayList<>();
+                ArrayList<StockHold> holds = new ArrayList<>();
+                try (PreparedStatement find = connection.prepareStatement(findSql);
+                     ResultSet rows = find.executeQuery()) {
+                    while (rows.next()) {
+                        expired.add(new String[]{rows.getString("reservationId"), rows.getString("productId")});
+                        holds.add(new StockHold(rows.getString("productId"), rows.getInt("quantity"),
+                                rows.getString("storeId")));
+                    }
+                }
+                restoreHolds(connection, holds);
+                try (PreparedStatement mark = connection.prepareStatement(
+                        "UPDATE ReservationItem SET reservationStatus='EXPIRED' " +
+                                "WHERE reservationId=? AND productId=? AND reservationStatus='ACTIVE'")) {
+                    for (String[] item : expired) {
+                        mark.setString(1, item[0]);
+                        mark.setString(2, item[1]);
+                        released += mark.executeUpdate();
+                    }
                 }
                 connection.commit();
                 return released;
@@ -213,9 +261,32 @@ public class ReservationService implements AutoCloseable {
         }
     }
 
+    private static void restoreHolds(Connection connection, List<StockHold> holds) throws SQLException {
+        try (PreparedStatement restoreProduct = connection.prepareStatement(
+                     "UPDATE ProductTable SET inStock=inStock+? WHERE productID=?");
+             PreparedStatement restoreStore = connection.prepareStatement(
+                     "UPDATE StoreStock SET inStock=inStock+? WHERE storeId=? AND productId=?")) {
+            for (StockHold hold : holds) {
+                restoreProduct.setInt(1, hold.quantity());
+                restoreProduct.setString(2, hold.productId());
+                if (restoreProduct.executeUpdate() != 1) {
+                    throw new SQLException("Could not restore product stock " + hold.productId());
+                }
+                // Older reservations did not record a branch. Return those units to
+                // Central so the branch totals continue to match the aggregate stock.
+                restoreStore.setInt(1, hold.quantity());
+                restoreStore.setString(2, hold.storeId() == null ? "CENTRAL" : hold.storeId());
+                restoreStore.setString(3, hold.productId());
+                if (restoreStore.executeUpdate() != 1) {
+                    throw new SQLException("Could not restore store stock " + hold.productId());
+                }
+            }
+        }
+    }
+
     public List<ReservationInfo> listActive() {
         ArrayList<ReservationInfo> active = new ArrayList<>();
-        String sql = "SELECT reservationId, username, productId, quantity, expiresAt, reservationStatus " +
+        String sql = "SELECT reservationId, username, productId, quantity, expiresAt, reservationStatus, storeId " +
                 "FROM ReservationItem WHERE reservationStatus='ACTIVE' ORDER BY expiresAt";
         try (Connection connection = DriverManager.getConnection(dbUrl);
              PreparedStatement statement = connection.prepareStatement(sql);
@@ -224,7 +295,7 @@ public class ReservationService implements AutoCloseable {
                 active.add(new ReservationInfo(rows.getString("reservationId"),
                         rows.getString("username"), rows.getString("productId"),
                         rows.getInt("quantity"), rows.getTimestamp("expiresAt").toLocalDateTime(),
-                        rows.getString("reservationStatus")));
+                        rows.getString("reservationStatus"), rows.getString("storeId")));
             }
             return List.copyOf(active);
         } catch (SQLException e) {

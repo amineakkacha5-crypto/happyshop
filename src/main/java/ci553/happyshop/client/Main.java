@@ -59,6 +59,9 @@ public class Main extends Application {
             ensureOrderStorage();
             reservationService.releaseExpired();
             reservationService.startExpiryWorker();
+            OrderHub.getOrderHub().cancelUncompletedCheckouts();
+            OrderHub.getOrderHub().expireOverdueCollections();
+            OrderHub.getOrderHub().startCollectionExpiryWorker();
             OrderHub.getOrderHub().initializeOrderMap();
             showLogin();
         } catch (SQLException | IOException | RuntimeException e) {
@@ -73,7 +76,9 @@ public class Main extends Application {
     private void ensureOrderStorage() throws IOException {
         Files.createDirectories(StorageLocation.orderedPath);
         Files.createDirectories(StorageLocation.progressingPath);
+        Files.createDirectories(StorageLocation.readyPath);
         Files.createDirectories(StorageLocation.collectedPath);
+        Files.createDirectories(StorageLocation.expiredPath);
         if (Files.notExists(StorageLocation.orderCounterPath)) {
             Files.writeString(StorageLocation.orderCounterPath, "0", StandardOpenOption.CREATE_NEW);
         }
@@ -108,6 +113,7 @@ public class Main extends Application {
             }
         });
         view.start(stage);
+        model.refreshView();
         new OrderDashboard().registerWithOrderHub();
     }
 

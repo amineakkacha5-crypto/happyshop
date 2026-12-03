@@ -2,9 +2,11 @@ package ci553.happyshop.client.customer;
 
 import ci553.happyshop.account.AccountUser;
 import ci553.happyshop.catalogue.Order;
+import ci553.happyshop.catalogue.PickupStore;
 import ci553.happyshop.catalogue.Product;
 import ci553.happyshop.catalogue.Trolley;
 import ci553.happyshop.orderManagement.OrderHub;
+import ci553.happyshop.collection.CollectionOrderRepository;
 import ci553.happyshop.payment.DemoPaymentService;
 import ci553.happyshop.payment.PaymentRepository;
 import ci553.happyshop.payment.PaymentResult;
@@ -12,6 +14,7 @@ import ci553.happyshop.payment.PaymentService;
 import ci553.happyshop.reservation.ReservationResult;
 import ci553.happyshop.reservation.ReservationService;
 import ci553.happyshop.storageAccess.DatabaseRW;
+import ci553.happyshop.storageAccess.PickupStoreRepository;
 import ci553.happyshop.utility.StorageLocation;
 
 import java.beans.PropertyChangeListener;
@@ -27,10 +30,13 @@ import java.util.List;
 public class CustomerModel {
     public record ViewState(String imageUrl, String productMessage, String receipt,
                             List<Product> searchResults, List<Product> trolley,
-                            String reservationMessage) {
+                            String reservationMessage, List<PickupStore> pickupStores,
+                            PickupStore selectedStore, boolean canAddSelectedProduct,
+                            boolean canCheckout) {
         public ViewState {
             searchResults = List.copyOf(searchResults);
             trolley = List.copyOf(trolley);
+            pickupStores = pickupStores == null ? List.of() : List.copyOf(pickupStores);
         }
     }
 
@@ -43,6 +49,8 @@ public class CustomerModel {
     private final ReservationService reservations;
     private final PaymentService payments;
     private final PaymentRepository paymentRecords;
+    private final PickupStoreRepository pickupStoreRepository;
+    private final CollectionOrderRepository collectionOrders = new CollectionOrderRepository();
     private final PropertyChangeSupport changes = new PropertyChangeSupport(this);
     private final Trolley trolley = new Trolley();
     private final ArrayList<Product> searchResults = new ArrayList<>();
@@ -53,27 +61,51 @@ public class CustomerModel {
     private String reservationMessage = "";
     private String activeReservationId;
     private LocalDateTime reservationExpiresAt;
+    private List<PickupStore> pickupStores = List.of();
+    private PickupStore selectedStore;
+    private String collectionReference = "";
+    private LocalDateTime collectBy;
 
     public CustomerModel(DatabaseRW database) {
-        this(database, "guest", null, new DemoPaymentService(), null);
+        this(database, "guest", null, new DemoPaymentService(), null, null);
     }
 
     public CustomerModel(DatabaseRW database, AccountUser user, ReservationService reservations,
                          PaymentService payments, PaymentRepository paymentRecords) {
-        this(database, user.username(), reservations, payments, paymentRecords);
+        this(database, user.username(), reservations, payments, paymentRecords, new PickupStoreRepository());
+    }
+
+    public CustomerModel(DatabaseRW database, AccountUser user, ReservationService reservations,
+                         PaymentService payments, PaymentRepository paymentRecords,
+                         PickupStoreRepository pickupStoreRepository) {
+        this(database, user.username(), reservations, payments, paymentRecords, pickupStoreRepository);
     }
 
     private CustomerModel(DatabaseRW database, String username, ReservationService reservations,
-                          PaymentService payments, PaymentRepository paymentRecords) {
+                          PaymentService payments, PaymentRepository paymentRecords,
+                          PickupStoreRepository pickupStoreRepository) {
         this.database = database;
         this.username = username;
         this.reservations = reservations;
         this.payments = payments;
         this.paymentRecords = paymentRecords;
+        this.pickupStoreRepository = pickupStoreRepository;
+        if (pickupStoreRepository != null) {
+            try {
+                pickupStores = pickupStoreRepository.listStores();
+                if (!pickupStores.isEmpty()) selectedStore = pickupStores.get(0);
+            } catch (RuntimeException e) {
+                System.err.println("Pickup stores are not available: " + e.getMessage());
+            }
+        }
     }
 
     public void addPropertyChangeListener(PropertyChangeListener listener) {
         changes.addPropertyChangeListener(listener);
+    }
+
+    public void refreshView() {
+        publish();
     }
 
     void search(String id, String keyword) {
@@ -85,6 +117,7 @@ public class CustomerModel {
             productMessage = "Enter a product ID or keyword.";
         } else {
             searchResults.addAll(database.searchProducts(query));
+            applyStoreStock(searchResults);
             productMessage = searchResults.isEmpty()
                     ? "No products matched your search."
                     : searchResults.size() + " product(s) found. Select one to see details.";
@@ -102,6 +135,21 @@ public class CustomerModel {
         publish();
     }
 
+    void selectStore(PickupStore store) {
+        if (store == null || store.equals(selectedStore)) return;
+        invalidateReservation();
+        selectedStore = store;
+        applyStoreStock(searchResults);
+        applyStoreStock(trolley.getProducts());
+        if (selectedProduct != null) {
+            selectedProduct = searchResults.stream()
+                    .filter(product -> product.getProductId().equals(selectedProduct.getProductId()))
+                    .findFirst().orElse(null);
+        }
+        productMessage = "Pickup at " + store + ". Stock shown is for this store.";
+        publish();
+    }
+
     void addToTrolley() {
         if (selectedProduct == null) {
             productMessage = "Search for and select an available product first.";
@@ -112,6 +160,14 @@ public class CustomerModel {
             Product trolleyItem = new Product(selectedProduct.getProductId(),
                     selectedProduct.getProductDescription(), selectedProduct.getProductImageName(),
                     selectedProduct.getUnitPrice(), 1, selectedProduct.getStockQuantity());
+            Product alreadyAdded = trolley.getProducts().stream()
+                    .filter(product -> product.getProductId().equals(trolleyItem.getProductId()))
+                    .findFirst().orElse(null);
+            if (alreadyAdded != null && alreadyAdded.getOrderedQuantity() >= alreadyAdded.getStockQuantity()) {
+                productMessage = "You already have all available units of this item in your trolley.";
+                publish();
+                return;
+            }
             trolley.addProduct(trolleyItem);
             productMessage = "Added to trolley.";
         }
@@ -120,6 +176,14 @@ public class CustomerModel {
     }
 
     void changeQuantity(String productId, int delta) {
+        Product item = trolley.getProducts().stream()
+                .filter(product -> product.getProductId().equals(productId)).findFirst().orElse(null);
+        if (item == null) return;
+        if (delta > 0 && item.getOrderedQuantity() + delta > item.getStockQuantity()) {
+            productMessage = "Only " + item.getStockQuantity() + " available at " + storeLabel() + ".";
+            publish();
+            return;
+        }
         invalidateReservation();
         trolley.changeQuantity(productId, delta);
         publish();
@@ -138,7 +202,9 @@ public class CustomerModel {
             reservationMessage = "Your trolley is empty.";
         } else {
             invalidateReservation();
-            ReservationResult result = reservations.reserve(username, trolley.getProducts(), Duration.ofMinutes(10));
+            ReservationResult result = reservations.reserve(username,
+                    selectedStore == null ? null : selectedStore.id(),
+                    trolley.getProducts(), Duration.ofMinutes(10));
             if (result.successful()) {
                 activeReservationId = result.reservationId();
                 reservationExpiresAt = result.expiresAt();
@@ -175,6 +241,11 @@ public class CustomerModel {
             return;
         }
 
+        if (selectedStore == null) {
+            productMessage = "Choose a pickup store before checkout.";
+            publish();
+            return;
+        }
         ArrayList<Product> items = new ArrayList<>(trolley.getProducts());
         if (reservations == null) {
             checkOutWithoutReservation(items, paymentMode);
@@ -196,7 +267,10 @@ public class CustomerModel {
             return;
         }
 
-        Order order = OrderHub.getOrderHub().newOrder(items);
+        collectionReference = collectionOrders.newReference();
+        collectBy = LocalDateTime.now().plusDays(7);
+        Order order = OrderHub.getOrderHub().newOrder(items, selectedStore, username,
+                activeReservationId, collectionReference, collectBy);
         if (order == null) {
             reservations.cancel(activeReservationId, username);
             activeReservationId = null;
@@ -247,6 +321,11 @@ public class CustomerModel {
     private void showOrder(Order order, String paymentMessage) {
         StringBuilder details = new StringBuilder("Order ").append(order.getOrderId())
                 .append("\n").append(paymentMessage).append("\n\n");
+        if (order.getCollectionReference() != null) {
+            details.append("Pickup at ").append(order.getPickupStore()).append('\n')
+                    .append("Collection reference: ").append(order.getCollectionReference()).append('\n')
+                    .append("Collect by: ").append(order.getCollectBy().toLocalDate()).append("\n\n");
+        }
         for (Product item : order.getProductList()) {
             details.append(String.format("%s  %s  x%d  £%.2f%n", item.getProductId(),
                     item.getProductDescription(), item.getOrderedQuantity(),
@@ -254,6 +333,8 @@ public class CustomerModel {
         }
         details.append(String.format("\nTotal: £%.2f", total(order.getProductList())));
         receipt = details.toString();
+        collectionReference = order.getCollectionReference() == null ? "" : order.getCollectionReference();
+        collectBy = order.getCollectBy();
         productMessage = "Thank you for shopping with us.";
         reservationMessage = "";
         trolley.clear();
@@ -300,11 +381,31 @@ public class CustomerModel {
             imageUrl = image.toUri().toString();
         }
         ViewState state = new ViewState(imageUrl, productMessage, receipt,
-                searchResults, trolley.getProducts(), reservationMessage);
+                searchResults, trolley.getProducts(), reservationMessage, pickupStores, selectedStore,
+                selectedProduct != null && selectedProduct.getStockQuantity() > 0 && canAddSelectedProduct(),
+                !trolley.getProducts().isEmpty() && selectedStore != null);
         changes.firePropertyChange("viewState", null, state);
         if (cusView != null) {
             cusView.update(state);
         }
+    }
+
+    private void applyStoreStock(List<Product> products) {
+        if (pickupStoreRepository != null && selectedStore != null) {
+            pickupStoreRepository.applyStoreAvailability(selectedStore.id(), products);
+        }
+    }
+
+    private String storeLabel() {
+        return selectedStore == null ? "the selected store" : selectedStore.name();
+    }
+
+    private boolean canAddSelectedProduct() {
+        if (selectedProduct == null) return false;
+        Product inTrolley = trolley.getProducts().stream()
+                .filter(item -> item.getProductId().equals(selectedProduct.getProductId()))
+                .findFirst().orElse(null);
+        return inTrolley == null || inTrolley.getOrderedQuantity() < inTrolley.getStockQuantity();
     }
 
     // Retained as a convenience for existing coursework exercises.

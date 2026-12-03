@@ -111,6 +111,8 @@ public class OrderFileManager {
                 line = "State: " + newState;
             } else if (newState == OrderState.PROGRESSING && line.startsWith("ProgressingDateTime:")) {
                 line = "ProgressingDateTime: " + now;
+            } else if (newState == OrderState.READY_FOR_COLLECTION && line.startsWith("ReadyDateTime:")) {
+                line = "ReadyDateTime: " + now;
             } else if (newState == OrderState.COLLECTED && line.startsWith("CollectedDateTime:")) {
                 line = "CollectedDateTime: " + now;
             }

@@ -36,6 +36,9 @@ public class PickerView  {
     private VBox vbOrderMapRoot;
     private VBox vbOrderDetailRoot;
     private String lastOrderDetailText = "";
+    private TextField collectionReference;
+    private Label collectionStatus;
+    private Button prepareOrderButton;
 
     //Three UI controls need updating when program going on
     private TextArea taOrderMap = new TextArea();
@@ -70,11 +73,11 @@ public class PickerView  {
     }
 
     private VBox createOrderMapRoot() {
-        Label laOrderMapRootTitle = new Label("Orders Waiting for Processing");
+        Label laOrderMapRootTitle = new Label("Pickup Orders");
         laOrderMapRootTitle.setStyle(UIStyle.labelTitleStyle);
 
         taOrderMap.setEditable(false);
-        taOrderMap.setPrefSize(WIDTH, HEIGHT - 100);
+        taOrderMap.setPrefSize(WIDTH, HEIGHT - 180);
         taOrderMap.setStyle(UIStyle.textFieldStyle);
 
         Button btnPickNextOrder = new Button("Pick Next Order");
@@ -87,7 +90,18 @@ public class PickerView  {
         settings.setOnAction(event -> ExperienceSettingsDialog.show(scene.getWindow()));
         HBox actions = new HBox(10, btnPickNextOrder, settings, signOut);
         actions.setAlignment(Pos.CENTER);
-        VBox vbOrdersListRoot = new VBox(15, laOrderMapRootTitle, taOrderMap, actions);
+        collectionReference = new TextField();
+        collectionReference.setPromptText("Customer collection reference");
+        collectionReference.setAccessibleHelp("Enter the reference shown on the customer's pickup receipt.");
+        Button verify = new Button("Verify collection");
+        verify.setOnAction(event -> verifyCollection());
+        collectionStatus = new Label("Prepare an order, then verify the customer's reference when they arrive.");
+        collectionStatus.setWrapText(true);
+        HBox verifyRow = new HBox(8, collectionReference, verify);
+        verifyRow.setAlignment(Pos.CENTER);
+        HBox.setHgrow(collectionReference, javafx.scene.layout.Priority.ALWAYS);
+        VBox vbOrdersListRoot = new VBox(12, laOrderMapRootTitle, taOrderMap,
+                new Label("Handing over a ready order"), verifyRow, collectionStatus, actions);
         vbOrdersListRoot.setAlignment(Pos.TOP_CENTER);
         vbOrdersListRoot.setStyle(UIStyle.rootStyleYellow);
 
@@ -102,11 +116,13 @@ public class PickerView  {
         taOrderDetail.setPrefSize(WIDTH, HEIGHT - 100);
         taOrderDetail.setStyle(UIStyle.textFieldStyle);
 
-        Button btnCollected = new Button("Customer Collected");
-        btnCollected.setOnAction(this::buttonClicked);
-        btnCollected.setStyle(UIStyle.buttonStyle);
+        prepareOrderButton = new Button("Mark ready for collection");
+        prepareOrderButton.setOnAction(this::buttonClicked);
+        prepareOrderButton.setStyle(UIStyle.buttonStyle);
 
-        VBox vbOrderDetailsRoot = new VBox(15, laOrderDetailRootTitle, taOrderDetail, btnCollected);
+        Label guidance = new Label("Check each item before marking the order ready. The customer will collect it using their reference.");
+        guidance.setWrapText(true);
+        VBox vbOrderDetailsRoot = new VBox(12, laOrderDetailRootTitle, guidance, taOrderDetail, prepareOrderButton);
         vbOrderDetailsRoot.setAlignment(Pos.TOP_CENTER);
         vbOrderDetailsRoot.setStyle(UIStyle.rootStyleBlue);
 
@@ -120,13 +136,35 @@ public class PickerView  {
         // Based on the button's text, performs the appropriate action and switches the displayed root.
         switch (btnText) {
             case "Pick Next Order":
-                scene.setRoot(vbOrderDetailRoot); // switch to OrderDetailRoot
-                pickerController.doPickNextOrder();
+                if (pickerController.doPickNextOrder()) {
+                    scene.setRoot(vbOrderDetailRoot);
+                    collectionStatus.setText("Order assigned. Pick and check every item before marking it ready.");
+                } else {
+                    collectionStatus.setText("There are no unclaimed orders right now.");
+                }
                 break;
             case "Customer Collected":
                 pickerController.doCollected();
                 scene.setRoot(vbOrderMapRoot); // switch back to orderMapRoot
                 break;
+            case "Mark ready for collection":
+                if (pickerController.doReadyForCollection()) {
+                    scene.setRoot(vbOrderMapRoot);
+                    collectionStatus.setText("Order is ready. Enter the customer's reference when they arrive.");
+                } else {
+                    collectionStatus.setText("Could not mark the order ready. Refresh and check its current state.");
+                }
+                break;
+        }
+    }
+
+    private void verifyCollection() {
+        boolean collected = pickerController.verifyCollection(collectionReference.getText());
+        if (collected) {
+            collectionStatus.setText("Collection confirmed. The order has been handed to the customer.");
+            collectionReference.clear();
+        } else {
+            collectionStatus.setText("Reference not ready, expired, or not found. Check the receipt and try again.");
         }
     }
 
@@ -138,5 +176,9 @@ public class PickerView  {
         taOrderMap.setText(orderMapText);
         taOrderDetail.setText(orderDetailText);
         laOrderDetailRootTitle.setText("Progressing Order Details");
+        if (prepareOrderButton != null) {
+            prepareOrderButton.setText(orderDetailText.contains("CollectionReference:")
+                    ? "Mark ready for collection" : "Customer Collected");
+        }
     }
 }

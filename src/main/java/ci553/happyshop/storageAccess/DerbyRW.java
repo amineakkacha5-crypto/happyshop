@@ -170,6 +170,10 @@ public class DerbyRW implements DatabaseRW {
                         }
                         insufficientProducts.add(product);
                         allSufficient = false;
+                    } else if (!decrementStoreStock(conn, product.getProductId(), quantity)) {
+                        product.setStockQuantity(0);
+                        insufficientProducts.add(product);
+                        allSufficient = false;
                     }
                 }
 
@@ -210,59 +214,79 @@ public class DerbyRW implements DatabaseRW {
     // - Adjusts stock by a relative amount (e.g., 10, +10, -5, or 0).
     //  (see interface for design note).
     public DbOperationResult updateProduct(String id, String des, double price, String imageName, int stockChangeBy) {
-        String selectSql = "SELECT * FROM ProductTable WHERE productID = ?";
-        String updateSql = "UPDATE ProductTable SET " +
-                "description = ?, " +
-                "unitPrice = ?, " +
-                "image = ?, " +
-                "inStock = inStock + ? " +
-                "WHERE productID = ?";
-
+        String updateSql = "UPDATE ProductTable SET description=?, unitPrice=?, image=?, inStock=inStock+? " +
+                "WHERE productID=? AND inStock+? >= 0";
         try (Connection conn = DriverManager.getConnection(dbURL);
-             PreparedStatement selectStmt = conn.prepareStatement(selectSql);
-             PreparedStatement updateStmt = conn.prepareStatement(updateSql)) {
-
-            // Pre-check before update
-            selectStmt.setString(1,id);
-            try(ResultSet rs = selectStmt.executeQuery()){
-                if (!rs.next()) {
-                    System.out.println("Product not found: " + id);
-                    return DbOperationResult.NOT_FOUND;
-                    // The product no longer exists.
-                }
+             PreparedStatement update = conn.prepareStatement(updateSql)) {
+            conn.setAutoCommit(false);
+            if (stockChangeBy < 0 && !decrementStoreStock(conn, id, -stockChangeBy)) {
+                conn.rollback();
+                return DbOperationResult.INVALID_STOCK;
             }
-
-            //update
-            updateStmt.setString(1, des);
-            updateStmt.setDouble(2, price);
-            updateStmt.setString(3, imageName);
-            updateStmt.setInt(4, stockChangeBy);
-            updateStmt.setString(5, id);
-
-            try {
-                int rowsAffected = updateStmt.executeUpdate();
-                if (rowsAffected == 0) {
-                    // Re-check existence (handle concurrency case)
-                    selectStmt.setString(1, id); // ⚠️ IMPORTANT: reset parameter
-                    try (ResultSet rs = selectStmt.executeQuery()) {
-                        if (!rs.next()) {
-                            return DbOperationResult.NOT_FOUND;
+            if (stockChangeBy > 0) {
+                try (PreparedStatement add = conn.prepareStatement(
+                        "UPDATE StoreStock SET inStock=inStock+? WHERE storeId='CENTRAL' AND productId=?")) {
+                    add.setInt(1, stockChangeBy);
+                    add.setString(2, id);
+                    if (add.executeUpdate() == 0) {
+                        try (PreparedStatement insert = conn.prepareStatement(
+                                "INSERT INTO StoreStock(storeId, productId, inStock) VALUES ('CENTRAL', ?, ?)")) {
+                            insert.setString(1, id);
+                            insert.setInt(2, stockChangeBy);
+                            insert.executeUpdate();
                         }
                     }
                 }
-                return DbOperationResult.SUCCESS;
-            } catch (SQLException e) {
-                if ("23513".equals(e.getSQLState())) {
-                    // SQLState 23513 = CHECK constraint violation
-                    // In this context, it means the update would make inStock < 0
-                    return DbOperationResult.INVALID_STOCK;
-                }
-                return DbOperationResult.FAILED;
             }
+            update.setString(1, des);
+            update.setDouble(2, price);
+            update.setString(3, imageName);
+            update.setInt(4, stockChangeBy);
+            update.setString(5, id);
+            update.setInt(6, stockChangeBy);
+            int changed = update.executeUpdate();
+            if (changed == 0) {
+                conn.rollback();
+                return productExists(id) ? DbOperationResult.INVALID_STOCK : DbOperationResult.NOT_FOUND;
+            }
+            conn.commit();
+            return DbOperationResult.SUCCESS;
         } catch (SQLException e) {
-            System.out.println("Database update error, updating failed");
+            System.err.println("Database update failed for product " + id + ": " + e.getMessage());
             return DbOperationResult.FAILED;
         }
+    }
+
+    /** Decrement requested units across branches, preferring the central demo store. */
+    private static boolean decrementStoreStock(Connection connection, String productId, int quantity)
+            throws SQLException {
+        if (quantity <= 0) return true;
+        ArrayList<String[]> inventory = new ArrayList<>();
+        try (PreparedStatement query = connection.prepareStatement(
+                "SELECT storeId, inStock FROM StoreStock WHERE productId=? " +
+                        "ORDER BY CASE WHEN storeId='CENTRAL' THEN 0 ELSE 1 END, storeId")) {
+            query.setString(1, productId);
+            try (ResultSet rows = query.executeQuery()) {
+                while (rows.next()) inventory.add(new String[]{rows.getString(1), rows.getString(2)});
+            }
+        }
+        int remaining = quantity;
+        try (PreparedStatement update = connection.prepareStatement(
+                "UPDATE StoreStock SET inStock=inStock-? WHERE storeId=? AND productId=? AND inStock>=?")) {
+            for (String[] row : inventory) {
+                int available = Integer.parseInt(row[1]);
+                int take = Math.min(remaining, available);
+                if (take == 0) continue;
+                update.setInt(1, take);
+                update.setString(2, row[0]);
+                update.setString(3, productId);
+                update.setInt(4, take);
+                if (update.executeUpdate() != 1) return false;
+                remaining -= take;
+                if (remaining == 0) return true;
+            }
+        }
+        return false;
     }
 
     @Override
@@ -273,8 +297,10 @@ public class DerbyRW implements DatabaseRW {
 
         try (Connection conn = DriverManager.getConnection(dbURL);
              PreparedStatement selectStmt = conn.prepareStatement(selectSql);
-             PreparedStatement deleteStmt = conn.prepareStatement(deleteSql)) {
-            conn.setAutoCommit(true); // Set auto-commit to true immediately
+             PreparedStatement deleteStmt = conn.prepareStatement(deleteSql);
+             PreparedStatement deleteStoreStock = conn.prepareStatement(
+                     "DELETE FROM StoreStock WHERE productId=?")) {
+            conn.setAutoCommit(false);
 
             // Query and print product details before deletion
             selectStmt.setString(1, proId);
@@ -291,8 +317,11 @@ public class DerbyRW implements DatabaseRW {
             }
 
             // delete from database
+            deleteStoreStock.setString(1, proId);
+            deleteStoreStock.executeUpdate();
             deleteStmt.setString(1, proId);
             deleteStmt.executeUpdate();
+            conn.commit();
             System.out.println("Product " + proId + " deleted from database.");
             return true;
         } catch (SQLException e){
@@ -310,7 +339,10 @@ public class DerbyRW implements DatabaseRW {
         String insertSql = "INSERT INTO ProductTable VALUES(?, ?, ?, ?, ?)";
 
         try (Connection conn = DriverManager.getConnection(dbURL);
-             PreparedStatement insertStmt = conn.prepareStatement(insertSql)) {
+             PreparedStatement insertStmt = conn.prepareStatement(insertSql);
+             PreparedStatement stockStmt = conn.prepareStatement(
+                     "INSERT INTO StoreStock(storeId, productId, inStock) VALUES ('CENTRAL', ?, ?)")) {
+            conn.setAutoCommit(false);
 
             insertStmt.setString(1, id);
             insertStmt.setString(2, des);
@@ -320,9 +352,14 @@ public class DerbyRW implements DatabaseRW {
 
             try{
                 insertStmt.executeUpdate();
+                stockStmt.setString(1, id);
+                stockStmt.setInt(2, stock);
+                stockStmt.executeUpdate();
+                conn.commit();
                 System.out.println("Insert successful for Product ID:" + id);
                 return true;
             }catch(SQLException e){
+                conn.rollback();
                 System.out.println("Insert failed (possibly duplicate ID)");
                 return false;
             }

@@ -16,5 +16,7 @@ package ci553.happyshop.orderManagement;
 public enum OrderState {
     ORDERED,
     PROGRESSING,
-    COLLECTED
+    READY_FOR_COLLECTION,
+    COLLECTED,
+    EXPIRED
 }

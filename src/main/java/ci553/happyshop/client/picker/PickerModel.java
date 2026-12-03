@@ -24,19 +24,20 @@ public class PickerModel {
         changes.addPropertyChangeListener(listener);
     }
 
-    public void doPickNextOrder() {
-        if (assignedOrderId != 0) return;
+    public boolean doPickNextOrder() {
+        if (assignedOrderId != 0) return true;
         for (Map.Entry<Integer, OrderState> entry : orderMap.entrySet()) {
             if (entry.getValue() == OrderState.ORDERED) {
                 assignedOrderId = entry.getKey();
                 if (orderHub.requestOrderStateChange(assignedOrderId, OrderState.PROGRESSING, this)) {
-                    return;
+                    return true;
                 }
                 assignedOrderId = 0;
             }
         }
         assignedOrderDetailText = "No unclaimed orders are waiting.";
         updatePickerView();
+        return false;
     }
 
     public void doCollected() {
@@ -46,6 +47,19 @@ public class PickerModel {
             assignedOrderDetailText = "";
             updatePickerView();
         }
+    }
+
+    public boolean doReadyForCollection() {
+        if (assignedOrderId == 0 || !orderHub.requestOrderStateChange(
+                assignedOrderId, OrderState.READY_FOR_COLLECTION, this)) return false;
+        assignedOrderId = 0;
+        assignedOrderDetailText = "";
+        updatePickerView();
+        return true;
+    }
+
+    public boolean verifyCollection(String reference) {
+        return orderHub.markCollectedByReference(reference);
     }
 
     public void registerWithOrderHub() {

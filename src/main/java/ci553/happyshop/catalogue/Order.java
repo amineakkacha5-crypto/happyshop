@@ -4,6 +4,7 @@ import ci553.happyshop.orderManagement.OrderState;
 import ci553.happyshop.utility.ProductListFormatter;
 
 import java.util.ArrayList;
+import java.time.LocalDateTime;
 
 /**
  * The Order class represents a customer order, including metadata and a list of ordered products.
@@ -35,16 +36,28 @@ public class Order {
     private OrderState state;
     private String orderedDateTime;
     private String progressingDateTime="";
+    private String readyDateTime="";
     private String collectedDateTime="";
     private ArrayList<Product> productList; //Trolley
+    private PickupStore pickupStore;
+    private String collectionReference;
+    private LocalDateTime collectBy;
 
     // Constructor used by OrderHub to create a new order for a customer.
     // Initializes the order with an ID, state, order date/time, and a list of ordered products.
     public Order(int orderId,OrderState state, String orderedDateTime,ArrayList<Product> productList) {
+        this(orderId, state, orderedDateTime, productList, null, null, null);
+    }
+
+    public Order(int orderId, OrderState state, String orderedDateTime, ArrayList<Product> productList,
+                 PickupStore pickupStore, String collectionReference, LocalDateTime collectBy) {
         this.orderId = orderId;
         this.state = state;
         this.orderedDateTime =orderedDateTime;
         this.productList = new ArrayList<>(productList);
+        this.pickupStore = pickupStore;
+        this.collectionReference = collectionReference;
+        this.collectBy = collectBy;
     }
 
     //a set of getter methods
@@ -54,6 +67,10 @@ public class Order {
     public ArrayList<Product> getProductList() {
         return productList;
     }
+    public PickupStore getPickupStore() { return pickupStore; }
+    public String getCollectionReference() { return collectionReference; }
+    public LocalDateTime getCollectBy() { return collectBy; }
+    public void setReadyDateTime(String readyDateTime) { this.readyDateTime = readyDateTime; }
 
     public void setState(OrderState state) { this.state = state; }
 
@@ -63,17 +80,23 @@ public class Order {
      *  -Product details included in the order
      */
     public String orderDetails() {
+        String pickupDetails = pickupStore == null ? "" : String.format(
+                "PickupStore: %s (%s)\nCollectionReference: %s\nCollectBy: %s\n",
+                pickupStore.name(), pickupStore.id(), collectionReference, collectBy);
         return String.format("Order ID: %s \n" +
                         "State: %s \n" +
                         "OrderedDateTime: %s \n" +
                         "ProgressingDateTime: %s \n" +
+                        "ReadyDateTime: %s \n" +
                         "CollectedDateTime: %s\n" +
-                        "Items:\n%s",
+                        "%sItems:\n%s",
                 orderId,
                 state,
                 orderedDateTime,
                 progressingDateTime,
+                readyDateTime,
                 collectedDateTime,
+                pickupDetails,
                 ProductListFormatter.buildString(productList)
                 );
     }
